@@ -1,6 +1,6 @@
 id = "hhwtbhacker.oi-tab"
 name = "OI Tab"
-version = "1.0.0"
+version = "1.1.0"
 description = "Open files from the WSL terminal in this project's editor using oi."
 authors = ["Hhwtbhacker"]
 license = "Apache-2.0"

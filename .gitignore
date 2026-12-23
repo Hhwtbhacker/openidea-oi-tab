@@ -2,5 +2,4 @@
 /dist/
 *.oiplugin
 *.key
-__pycache__/
-.venv/
+/cli/target/
