@@ -10,6 +10,7 @@ use openidea::plugin::{
 };
 use std::path::Path;
 
+mod setup;
 struct Oi;
 export!(Oi);
 
@@ -70,12 +71,14 @@ fn serve(tick: bool) -> Result<(), Error> {
 }
 impl lifecycle::Guest for Oi {
     fn activate(_: Context) -> Result<(), Error> {
+        setup::setup(false);
         Ok(())
     }
     fn deactivate() {}
 }
 impl commands::Guest for Oi {
     fn run(_: String, _: &Invocation, _: Option<String>) -> Result<Option<String>, Error> {
+        setup::setup(true);
         serve(false)?;
         Ok(Some(format!("OI: {}", fs::plugin_dir()?)))
     }

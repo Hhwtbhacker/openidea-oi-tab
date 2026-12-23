@@ -8,30 +8,39 @@ oi ../CMakeLists.txt
 oi 'public/my page.html'
 ```
 
-## Setup
+## Setup on x86-64 WSL
 
-1. Open a WSL project in OpenIDEA (plugin API 1.25, tested against 0.1.62). Install **OI Tab** from the marketplace when listed, or choose **Settings → Plugins → Install Plugin from Package File** and select the signed [.oiplugin release](https://github.com/Hhwtbhacker/openidea-oi-tab/releases/latest).
-2. In WSL, install the companion Rust command (Rust 1.89 or newer). Check for an existing command first.
-   ```bash
-   git clone --branch v1.1.0 https://github.com/Hhwtbhacker/openidea-oi-tab.git
-   cargo install --locked --path openidea-oi-tab/cli
-   ```
-   Alternatively, download the Linux x86-64 binary from the release, verify its SHA-256 and install it as `oi` in a directory on your PATH.
-3. Run **OI: Connect Terminal** in Find Action, or switch editor tabs. Run `oi FILE` inside the project's WSL terminal. With multiple overlapping projects use `oi --project /absolute/project/root FILE`.
+1. Install **OI Tab** from Settings → Plugins or the [signed release](https://github.com/Hhwtbhacker/openidea-oi-tab/releases/latest). Approve the listed permissions for a trusted WSL project. The signed component includes the Rust CLI. No separate download, compiler or shell script is required.
+2. Open a file in that project or expand a folder in the Project view. In its WSL terminal, type `oi main.cpp`. With overlapping projects use `oi --project /absolute/project/root FILE`.
 
-**中文** 在 OpenIDEA 中打开 WSL 项目并安装插件，再按上述命令将Rust 命令安装到 WSL。切换一次编辑器标签页，或通过“查找操作”运行 **OI: Connect Terminal**，然后在终端执行 `oi 文件名`。仅支持项目内已存在的文件。
+**中文** 在可信的 x86-64 WSL 项目中安装 OI Tab 并确认权限。打开一个文件或展开项目目录后，在 WSL 终端执行 `oi 文件名`。插件已内置命令，无需另装 Rust 或下载二进制文件。
+
+### If the command is missing
+
+- Check `type -a oi`. An existing `~/.local/bin/oi` is preserved, even if it points to a different plugin. Try `~/.local/bin/.hhwtbhacker.oi-tab/oi main.cpp` directly. Back up a conflicting command before running **OI: Connect Terminal** in Find Action to retry setup.
+- If `~/.local/bin` is missing from PATH, restart your login shell or run `export PATH="$HOME/.local/bin:$PATH"` in the terminal. OI Tab never edits shell startup files.
+- Run **OI: Connect Terminal** to repair a missing link or reconnect after a timeout. Setup assumes OpenIDEA API 1.25, the default WSL data directory, GNU coreutils and an x86-64 Linux environment compatible with the bundled binary. Other architectures can build the CLI from `cli/` with Rust 1.89+.
+- 如果终端找不到命令，请先试 `~/.local/bin/oi 文件名`。如果旧命令占用了名称，请先备份旧命令，再运行 **OI: Connect Terminal**。插件不会覆盖已有的同名命令。
 
 ## Scope and permissions
 
-- **events** binds a 350 ms timer to a window after a file opens or the focused editor changes. The timer checks for a request even while the window is idle. Closing the window stops it.
+- **process:install** and **process:ln** are high-risk grants. They allow running these programs with your user privileges. During activation or explicit repair, [setup.rs](src/setup.rs) stages the embedded executable in private plugin storage. GNU `install` copies it to `~/.local/bin/.hhwtbhacker.oi-tab/oi` with executable permissions and creates missing parent directories. GNU `ln -sT` creates `~/.local/bin/oi` without replacing an existing entry. Neither call invokes a shell or uses project filenames as arguments. Later releases update the plugin-owned binary.
+- **process:install** 和 **process:ln** 是高风险权限，仅用于安装内置的 Rust 命令、创建符号链接。不会修改 shell 配置或执行项目脚本。
+- **events** binds a 350 ms timer to a window when a file opens, editor focus changes or the project tree expands. The timer checks for a request even while the window is idle. Closing the window stops it.
 - **project.read** obtains the project root and authorizes OpenIDEA's editor.open call. No project files are modified.
 - The Rust client uses the default WSL server data directory under `~/.openidea/data/remote-plugins/.data/hhwtbhacker.oi-tab/files`. Project markers and lock files remain there. Requests with absolute paths and matching replies are temporary. Other programs running as the same user can also send requests.
 - The client looks for an OpenIDEA server ancestor, falling back to an unambiguous project marker. Reconnect after a timeout. Custom data directories and multiple windows for exactly the same root are unsupported. A successful reply means the IDE accepted the request.
-- To uninstall, run `cargo uninstall oi` or remove the manually installed binary and uninstall OI Tab from Settings.
+- Uninstall OI Tab in Settings. The IDE does not remove external commands. In WSL, remove only the link owned by OI Tab and its binary:
+  ```bash
+  if [ "$(readlink "$HOME/.local/bin/oi")" = ".hhwtbhacker.oi-tab/oi" ]; then
+      unlink "$HOME/.local/bin/oi"
+  fi
+  rm -f "$HOME/.local/bin/.hhwtbhacker.oi-tab/oi"
+  ```
 
 ## Build and test
 
-Install Rust 1.89+ and the [OpenIDEA plugin CLI](https://github.com/l0ng-ai/openidea/releases/tag/v0.1.62). Run from the repository root.
+On x86-64 Linux, install GNU coreutils, `file`, Rust 1.89+ and the [OpenIDEA plugin CLI](https://github.com/l0ng-ai/openidea/releases/tag/v0.1.62). Run from the repository root.
 
 ```bash
 rustup target add wasm32-wasip2

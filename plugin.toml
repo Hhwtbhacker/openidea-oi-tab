@@ -1,17 +1,17 @@
 id = "hhwtbhacker.oi-tab"
 name = "OI Tab"
-version = "1.1.0"
-description = "Open files from the WSL terminal in this project's editor using oi."
+version = "1.3.0"
+description = "Open files in the current editor from WSL. Includes the oi command for x86-64 Linux."
 authors = ["Hhwtbhacker"]
 license = "Apache-2.0"
 homepage = "https://github.com/Hhwtbhacker/openidea-oi-tab"
 categories = ["tools"]
 engines.openidea = "^1.25"
 wasm = "dist/plugin.wasm"
-activation = ["on-event:file-opened", "on-event:editor-focused"]
+activation = ["on-startup-finished", "on-event:project-tree-expanded", "on-event:file-opened", "on-event:editor-focused"]
 
 [capabilities]
-required = ["project.read", "events"]
+required = ["project.read", "events", "process:install", "process:ln"]
 
 [[contributes.commands]]
 id = "connect"
