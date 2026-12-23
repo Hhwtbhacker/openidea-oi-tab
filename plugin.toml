@@ -1,7 +1,7 @@
 id = "hhwtbhacker.oi-tab"
 name = "OI Tab"
-version = "1.2.0"
-description = "Open, split or move editor tabs from the WSL terminal with oi."
+version = "1.1.0"
+description = "Open files from the WSL terminal in this project's editor using oi."
 authors = ["Hhwtbhacker"]
 license = "Apache-2.0"
 homepage = "https://github.com/Hhwtbhacker/openidea-oi-tab"
@@ -11,7 +11,7 @@ wasm = "dist/plugin.wasm"
 activation = ["on-event:file-opened", "on-event:editor-focused"]
 
 [capabilities]
-required = ["project.read", "events", "editor.read", "ide.commands"]
+required = ["project.read", "events"]
 
 [[contributes.commands]]
 id = "connect"

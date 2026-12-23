@@ -9,13 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[path = "../../src/split.rs"]
-mod split;
-const USAGE: &str = "oi [--project ROOT] [--] FILE
-oi [--project ROOT] (-b|-r|-bm|-rm) [--] [FILE]
-  -b   split down       -bm   split and move down
-  -r   split right      -rm   split and move right
-Omit FILE to split the active editor.";
+const USAGE: &str = "oi [--project ROOT] FILE";
 const CONNECT:&str="Run OI: Connect Terminal in the WSL project, or specify --project ROOT for overlapping projects.";
 const TIMEOUT: Duration = Duration::from_secs(4);
 
@@ -100,7 +94,7 @@ fn send(base: &Path, path: &str, timeout: Duration) -> io::Result<()> {
             match fs::read_to_string(&ack) {
                 Ok(reply) => {
                     if let Some((token, status)) = reply.split_once('\n') {
-                        if token == id && status != "pending" {
+                        if token == id {
                             return if status == "ok" {
                                 Ok(())
                             } else {
@@ -122,36 +116,9 @@ fn send(base: &Path, path: &str, timeout: Duration) -> io::Result<()> {
     result
 }
 
-#[derive(Debug, Default, PartialEq)]
-struct Options<'a> {
-    root: Option<&'a str>,
-    flag: Option<&'a str>,
-    file: Option<&'a str>,
-}
-
-fn options<'a>(mut args: impl Iterator<Item = &'a str>) -> Option<Options<'a>> {
-    let mut opts = Options::default();
-    while let Some(arg) = args.next() {
-        match arg {
-            "--project" if opts.root.is_none() => opts.root = Some(args.next()?),
-            "--" if opts.file.is_none() => {
-                opts.file = Some(args.next()?);
-                if args.next().is_some() {
-                    return None;
-                }
-                break;
-            }
-            f if split::Split::parse(f).is_some() && opts.flag.is_none() => opts.flag = Some(f),
-            file if !file.starts_with('-') && opts.file.is_none() => opts.file = Some(file),
-            _ => return None,
-        }
-    }
-    (opts.file.is_some() || opts.flag.is_some()).then_some(opts)
-}
-
 fn run() -> io::Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
-    match args.as_slice() {
+    let (root, file) = match args.as_slice() {
         [s] if s == "--help" || s == "-h" => {
             println!("{USAGE}");
             return Ok(());
@@ -160,40 +127,22 @@ fn run() -> io::Result<()> {
             println!("oi {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        _ => {}
-    }
-    let opts = options(args.iter().map(String::as_str)).ok_or_else(|| io::Error::other(USAGE))?;
-    let root = opts
-        .root
-        .map(fs::canonicalize)
-        .transpose()?
-        .or_else(attached_project);
-    let (path, payload) = if let Some(file) = opts.file {
-        let path = fs::canonicalize(file)?;
-        if !path.is_file() {
-            return Err(io::Error::other("Expected a regular file"));
-        }
-        let text = path
-            .to_str()
-            .filter(|p| !p.contains(['\n', '\r']))
-            .ok_or_else(|| io::Error::other("Expected a UTF-8 path without line breaks"))?;
-        if root.as_ref().is_some_and(|p| !path.starts_with(p)) {
-            return Err(io::Error::other("File outside this project"));
-        }
-        let payload = match opts.flag {
-            Some(flag) => format!("{flag}\n{text}"),
-            None => text.to_owned(),
-        };
-        (path, payload)
-    } else {
-        (
-            match &root {
-                Some(p) => p.clone(),
-                None => env::current_dir()?,
-            },
-            format!("{}\n", opts.flag.unwrap()),
-        )
+        [file] if !file.starts_with('-') => (attached_project(), file),
+        [dash, file] if dash == "--" => (attached_project(), file),
+        [flag, root, file] if flag == "--project" => (Some(fs::canonicalize(root)?), file),
+        _ => return Err(io::Error::other(USAGE)),
     };
+    let path = fs::canonicalize(file)?;
+    if !path.is_file() {
+        return Err(io::Error::other("Expected a regular file"));
+    }
+    let text = path
+        .to_str()
+        .filter(|p| !p.contains(['\n', '\r']))
+        .ok_or_else(|| io::Error::other("Expected a UTF-8 path without line breaks"))?;
+    if root.as_ref().is_some_and(|p| !path.starts_with(p)) {
+        return Err(io::Error::other("File outside this project"));
+    }
     let manifest = include_str!("../../plugin.toml");
     let id = manifest
         .lines()
@@ -204,7 +153,7 @@ fn run() -> io::Result<()> {
         .join(".openidea/data/remote-plugins/.data")
         .join(id)
         .join("files");
-    send(&mailbox(&dir, root.as_deref(), &path)?, &payload, TIMEOUT)
+    send(&mailbox(&dir, root.as_deref(), &path)?, text, TIMEOUT)
 }
 fn main() {
     if let Err(err) = run() {
@@ -216,33 +165,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn flags() {
-        for flag in ["-b", "-r", "-bm", "-rm"] {
-            let opts = options([flag, "--project", "/", "--", "-file"].into_iter()).unwrap();
-            assert_eq!(
-                opts,
-                Options {
-                    root: Some("/"),
-                    flag: Some(flag),
-                    file: Some("-file")
-                }
-            );
-            assert_eq!(options([flag].into_iter()).unwrap().file, None);
-        }
-        for bad in [
-            "",
-            "-m",
-            "-br",
-            "-b -r",
-            "-rm -rm",
-            "a b",
-            "--project",
-            "--",
-        ] {
-            assert!(options(bad.split_whitespace()).is_none());
-        }
-    }
     #[test]
     fn overlapping_roots() {
         let dir = env::temp_dir().join(nonce().unwrap());
@@ -256,32 +178,6 @@ mod tests {
             dir.join("oi-b")
         );
         assert!(mailbox(&dir, Some(Path::new("/abc")), file).is_err());
-        fs::remove_dir_all(dir).unwrap();
-    }
-    #[test]
-    fn pending_is_not_success() {
-        let dir = env::temp_dir().join(nonce().unwrap());
-        fs::create_dir(&dir).unwrap();
-        let base = dir.join("oi-test");
-        let req = base.with_extension("request");
-        let ack = base.with_extension("ack");
-        thread::scope(|scope| {
-            scope.spawn(|| {
-                let start = Instant::now();
-                while !req.exists() {
-                    assert!(start.elapsed() < TIMEOUT);
-                    thread::sleep(Duration::from_millis(5));
-                }
-                let data = fs::read_to_string(&req).unwrap();
-                let (token, payload) = data.split_once('\n').unwrap();
-                assert_eq!(payload, "-bm\n/a");
-                fs::write(&ack, format!("{token}\npending")).unwrap();
-                thread::sleep(Duration::from_millis(120));
-                assert!(req.exists());
-                fs::write(&ack, format!("{token}\nok")).unwrap();
-            });
-            send(&base, "-bm\n/a", TIMEOUT).unwrap();
-        });
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
