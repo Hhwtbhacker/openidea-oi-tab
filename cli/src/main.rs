@@ -10,20 +10,44 @@ use std::{
 };
 
 const USAGE: &str = "oi [--project ROOT] FILE";
-const CONNECT:&str="Run OI: Connect Terminal in the WSL project, or specify --project ROOT for overlapping projects.";
+const CONNECT: &str =
+    "Run OI: Connect Terminal in the target WSL window or specify --project ROOT.";
 const TIMEOUT: Duration = Duration::from_secs(4);
+
+fn attachment(proc: &Path) -> Option<PathBuf> {
+    // Only inspect command lines of OpenIDEA servers, never arbitrary shell arguments.
+    if fs::read_to_string(proc.join("comm")).ok()?.trim_end() != "openidea-server" {
+        return None;
+    }
+    let cmd = fs::read_to_string(proc.join("cmdline")).ok()?;
+    let mut args = cmd.split('\0');
+    if Path::new(args.next()?).file_name()? != "openidea-server" || args.next()? != "--attach" {
+        return None;
+    }
+    let root = Path::new(args.next()?);
+    if !root.is_absolute() {
+        return None;
+    }
+    root.canonicalize().ok()
+}
+
+// Integrated shells can be children of --daemon, a sibling of the window's --attach.
+fn live_project(procfs: &Path, file: &Path) -> Option<PathBuf> {
+    fs::read_dir(procfs)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().parse::<u32>().is_ok())
+        .filter_map(|e| attachment(&e.path()))
+        .filter(|root| file.starts_with(root))
+        .max_by_key(|root| root.components().count())
+}
 
 fn attached_project() -> Option<PathBuf> {
     let mut pid = std::process::id();
     while pid > 1 {
         let proc = PathBuf::from(format!("/proc/{pid}"));
-        let cmd = fs::read_to_string(proc.join("cmdline")).ok()?;
-        let mut args = cmd.split('\0');
-        if Path::new(args.next()?).file_name()? == "openidea-server" && args.next()? == "--attach" {
-            let root = Path::new(args.next()?);
-            if root.is_absolute() {
-                return root.canonicalize().ok();
-            }
+        if let Some(root) = attachment(&proc) {
+            return Some(root);
         }
         let stat = fs::read_to_string(proc.join("stat")).ok()?;
         pid = stat
@@ -153,6 +177,7 @@ fn run() -> io::Result<()> {
         .join(".openidea/data/remote-plugins/.data")
         .join(id)
         .join("files");
+    let root = root.or_else(|| live_project(Path::new("/proc"), &path));
     send(&mailbox(&dir, root.as_deref(), &path)?, text, TIMEOUT)
 }
 fn main() {
@@ -165,6 +190,47 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn daemon_shell_ignores_stale_roots_and_prefers_deepest_live_project() {
+        let dir = env::temp_dir().join(nonce().unwrap());
+        let nested = dir.join("my scripts");
+        fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("lru.py");
+        let server = |pid: &str, mode: &str, root: &Path| {
+            let proc = dir.join(pid);
+            fs::create_dir(&proc).unwrap();
+            fs::write(proc.join("comm"), "openidea-server\n").unwrap();
+            fs::write(
+                proc.join("cmdline"),
+                format!("/bin/openidea-server\x00{mode}\x00{}\x00", root.display()),
+            )
+            .unwrap();
+        };
+        server("1", "--daemon", &nested);
+        server("2", "--attach", &dir);
+        for (name, root) in [
+            ("old", Path::new("/")),
+            ("home", dir.as_path()),
+            ("nested", nested.as_path()),
+        ] {
+            fs::write(dir.join(format!("oi-{name}.root")), root.to_str().unwrap()).unwrap();
+        }
+        let select = || mailbox(&dir, live_project(&dir, &file).as_deref(), &file).unwrap();
+        assert_eq!(select(), dir.join("oi-home"));
+        server("3", "--attach", &nested);
+        assert_eq!(select(), dir.join("oi-nested"));
+        assert_eq!(
+            live_project(&dir, &dir.join("my scripts2/a")),
+            Some(dir.clone())
+        );
+        assert_eq!(
+            mailbox(&dir, Some(&dir), &file).unwrap(),
+            dir.join("oi-home")
+        );
+        fs::remove_dir_all(dir.join("3")).unwrap();
+        assert_eq!(select(), dir.join("oi-home"));
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn overlapping_roots() {
         let dir = env::temp_dir().join(nonce().unwrap());

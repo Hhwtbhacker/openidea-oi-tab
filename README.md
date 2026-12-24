@@ -11,9 +11,9 @@ oi 'public/my page.html'
 ## Setup on x86-64 WSL
 
 1. Install **OI Tab** from Settings → Plugins or the [signed release](https://github.com/Hhwtbhacker/openidea-oi-tab/releases/latest). Approve the listed permissions for a trusted WSL project. The signed component includes the Rust CLI. No separate download, compiler or shell script is required.
-2. Open a file in that project or expand a folder in the Project view. In its WSL terminal, type `oi main.cpp`. With overlapping projects use `oi --project /absolute/project/root FILE`.
+2. Open a file in that project or expand a folder in the Project view. In its WSL terminal, type `oi main.cpp`. To override automatic project selection, use `oi --project /absolute/project/root FILE`.
 
-**中文** 在可信的 x86-64 WSL 项目中安装 OI Tab 并确认权限。打开一个文件或展开项目目录后，在 WSL 终端执行 `oi 文件名`。插件已内置命令，无需另装 Rust 或下载二进制文件。
+**中文** 在可信的 x86-64 WSL 项目中安装 OI Tab 并确认权限。打开一个文件或展开项目目录后，在 WSL 终端执行 `oi 文件名`。多个项目重叠时自动选择包含文件的最深层活动项目，也可用 `oi --project 目录 文件名` 指定。插件已内置命令，无需另装 Rust 或下载二进制文件。
 
 ### If the command is missing
 
@@ -29,7 +29,7 @@ oi 'public/my page.html'
 - **events** binds a 350 ms timer to a window when a file opens, editor focus changes or the project tree expands. The timer checks for a request even while the window is idle. Closing the window stops it.
 - **project.read** obtains the project root and authorizes OpenIDEA's editor.open call. No project files are modified.
 - The Rust client uses the default WSL server data directory under `~/.openidea/data/remote-plugins/.data/hhwtbhacker.oi-tab/files`. Project markers and lock files remain there. Requests with absolute paths and matching replies are temporary. Other programs running as the same user can also send requests.
-- The client looks for an OpenIDEA server ancestor, falling back to an unambiguous project marker. Reconnect after a timeout. Custom data directories and multiple windows for exactly the same root are unsupported. A successful reply means the IDE accepted the request.
+- An explicit project takes priority, followed by an attached ancestor. For shells started by the WSL daemon, the client checks OpenIDEA server attachments in /proc and picks the deepest live root containing the file. A single matching marker still works when no attachment is visible. Reconnect after a timeout. Custom data directories and multiple windows for exactly the same root are unsupported. A successful reply means the IDE accepted the request.
 - Uninstall OI Tab in Settings. The IDE does not remove external commands. In WSL, remove only the link owned by OI Tab and its binary:
   ```bash
   if [ "$(readlink "$HOME/.local/bin/oi")" = ".hhwtbhacker.oi-tab/oi" ]; then
