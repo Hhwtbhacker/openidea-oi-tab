@@ -21,13 +21,13 @@ fn key(root: &str) -> String {
     format!("oi-{hash:016x}")
 }
 
-fn parse<'a>(root: &str, request: &'a str) -> Option<(&'a str, &'a str)> {
+fn parse(request: &str) -> Option<(&str, &str)> {
     let (id, path) = request.split_once('\n')?;
     let target = Path::new(path);
     if id.len() != 32
         || !id.bytes().all(|b| b.is_ascii_hexdigit())
         || !target.is_absolute()
-        || !target.starts_with(root)
+        || path.contains(['\0', '\n', '\r'])
         || target
             .components()
             .any(|c| c == std::path::Component::ParentDir)
@@ -56,13 +56,14 @@ fn serve(tick: bool) -> Result<(), Error> {
         return Ok(());
     }
     let data = fs::read_file(&request)?;
-    if let Some((nonce, path)) = parse(&root, &data) {
+    if let Some((nonce, path)) = parse(&data) {
         let ack = format!("{base}.ack");
         if fs::read_file(&ack).is_ok_and(|r| r.starts_with(nonce)) {
             return Ok(());
         }
         let status = match editor::open(path, None) {
             Ok(()) => "ok".to_string(),
+            Err(e) if !Path::new(path).starts_with(&root) => format!("Cannot open external file. Check OpenIDEA support and grant editor.open-external to OI Tab ({e:?})"),
             Err(e) => format!("{e:?}"),
         };
         fs::write_file(&ack, &format!("{nonce}\n{status}"))?;
@@ -97,9 +98,12 @@ mod tests {
     #[test]
     fn paths() {
         let n = "a".repeat(32);
-        assert!(parse("/", &format!("{n}\n/home/文件 a")).is_some());
-        assert!(parse("/a", &format!("{n}\n/ab/x")).is_none());
-        assert!(parse("/a", &format!("{n}\n/a/../b")).is_none());
-        assert!(parse("/", "bad").is_none());
+        assert!(parse(&format!("{n}\n/home/文件 a")).is_some());
+        assert!(parse(&format!("{n}\n/ab/x")).is_some());
+        assert!(parse(&format!("{n}\n/a/../b")).is_none());
+        for path in ["relative.txt", "/tmp/a\nb", "/tmp/a\0b", "/tmp/a\rb"] {
+            assert!(parse(&format!("{n}\n{path}")).is_none());
+        }
+        assert!(parse("bad").is_none());
     }
 }
