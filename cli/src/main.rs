@@ -32,14 +32,33 @@ fn attachment(proc: &Path) -> Option<PathBuf> {
 }
 
 // Integrated shells can be children of --daemon, a sibling of the window's --attach.
-fn live_project(procfs: &Path, file: &Path) -> Option<PathBuf> {
-    fs::read_dir(procfs)
-        .ok()?
+fn live_project(procfs: &Path, cwd: &Path, file: &Path) -> io::Result<Option<PathBuf>> {
+    let Ok(entries) = fs::read_dir(procfs) else {
+        return Ok(None);
+    };
+    let roots: std::collections::BTreeSet<_> = entries
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().parse::<u32>().is_ok())
         .filter_map(|e| attachment(&e.path()))
-        .filter(|root| file.starts_with(root))
-        .max_by_key(|root| root.components().count())
+        .collect();
+    let deepest = |path: &Path| {
+        roots
+            .iter()
+            .filter(|root| path.starts_with(root))
+            .max_by_key(|root| root.components().count())
+            .cloned()
+    };
+    // A shared daemon does not expose the parent window. Prefer the shell's
+    // directory, even if the requested file happens to belong to another project.
+    if let Some(root) = deepest(cwd).or_else(|| deepest(file)) {
+        return Ok(Some(root));
+    }
+    if roots.len() > 1 {
+        return Err(io::Error::other(
+            "Multiple WSL windows. Use oi --project ROOT FILE",
+        ));
+    }
+    Ok(roots.into_iter().next())
 }
 
 fn attached_project() -> Option<PathBuf> {
@@ -77,7 +96,7 @@ fn mailbox(dir: &Path, project: Option<&Path>, path: &Path) -> io::Result<PathBu
             continue;
         }
         let root = PathBuf::from(fs::read_to_string(&marker)?);
-        if root.is_absolute() && path.starts_with(&root) && project.is_none_or(|p| p == root) {
+        if root.is_absolute() && project.map_or_else(|| path.starts_with(&root), |p| p == root) {
             if found.is_some() {
                 return Err(io::Error::other(CONNECT));
             }
@@ -164,9 +183,7 @@ fn run() -> io::Result<()> {
         .to_str()
         .filter(|p| !p.contains(['\n', '\r']))
         .ok_or_else(|| io::Error::other("Expected a UTF-8 path without line breaks"))?;
-    if root.as_ref().is_some_and(|p| !path.starts_with(p)) {
-        return Err(io::Error::other("File outside this project"));
-    }
+
     let manifest = include_str!("../../plugin.toml");
     let id = manifest
         .lines()
@@ -177,7 +194,10 @@ fn run() -> io::Result<()> {
         .join(".openidea/data/remote-plugins/.data")
         .join(id)
         .join("files");
-    let root = root.or_else(|| live_project(Path::new("/proc"), &path));
+    let root = match root {
+        Some(root) => Some(root),
+        None => live_project(Path::new("/proc"), &env::current_dir()?, &path)?,
+    };
     send(&mailbox(&dir, root.as_deref(), &path)?, text, TIMEOUT)
 }
 fn main() {
@@ -215,12 +235,35 @@ mod tests {
         ] {
             fs::write(dir.join(format!("oi-{name}.root")), root.to_str().unwrap()).unwrap();
         }
-        let select = || mailbox(&dir, live_project(&dir, &file).as_deref(), &file).unwrap();
+        let select = || {
+            mailbox(
+                &dir,
+                live_project(&dir, &nested, &file).unwrap().as_deref(),
+                &file,
+            )
+            .unwrap()
+        };
         assert_eq!(select(), dir.join("oi-home"));
+        let outside = Path::new("/tmp/outside file.py");
+        assert_eq!(
+            live_project(&dir, Path::new("/"), outside).unwrap(),
+            Some(dir.clone())
+        );
         server("3", "--attach", &nested);
+        assert!(live_project(&dir, Path::new("/"), outside).is_err());
+        assert_eq!(live_project(&dir, &dir, &file).unwrap(), Some(dir.clone()));
+        let selected = live_project(&dir, &nested, outside).unwrap();
+        assert_eq!(
+            mailbox(&dir, selected.as_deref(), outside).unwrap(),
+            dir.join("oi-nested")
+        );
+        assert_eq!(
+            mailbox(&dir, Some(&dir), outside).unwrap(),
+            dir.join("oi-home")
+        );
         assert_eq!(select(), dir.join("oi-nested"));
         assert_eq!(
-            live_project(&dir, &dir.join("my scripts2/a")),
+            live_project(&dir, Path::new("/"), &dir.join("my scripts2/a")).unwrap(),
             Some(dir.clone())
         );
         assert_eq!(
