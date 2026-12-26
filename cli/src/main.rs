@@ -88,6 +88,10 @@ fn mailbox(dir: &Path, project: Option<&Path>, path: &Path) -> io::Result<PathBu
             e
         }
     })?;
+    // If /proc is unavailable, only a unique marker can safely receive
+    // an external file. Never pick an arbitrary window by directory order.
+    let mut single = None;
+    let mut count = 0;
     let mut found = None;
     for entry in entries {
         let marker = entry?.path();
@@ -95,13 +99,32 @@ fn mailbox(dir: &Path, project: Option<&Path>, path: &Path) -> io::Result<PathBu
         if !name.starts_with("oi-") || !name.ends_with(".root") {
             continue;
         }
-        let root = PathBuf::from(fs::read_to_string(&marker)?);
-        if root.is_absolute() && project.map_or_else(|| path.starts_with(&root), |p| p == root) {
+        let root = match fs::read_to_string(&marker) {
+            Ok(value) => PathBuf::from(value),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                ) =>
+            {
+                continue
+            }
+            Err(e) => return Err(e),
+        };
+        if !root.is_absolute() {
+            continue;
+        }
+        count += 1;
+        single = Some(marker.with_extension(""));
+        if project.map_or_else(|| path.starts_with(&root), |p| p == root) {
             if found.is_some() {
                 return Err(io::Error::other(CONNECT));
             }
             found = Some(marker.with_extension(""));
         }
+    }
+    if project.is_none() && count == 1 {
+        return single.ok_or_else(|| io::Error::other(CONNECT));
     }
     found.ok_or_else(|| io::Error::other(CONNECT))
 }
@@ -272,6 +295,23 @@ mod tests {
         );
         fs::remove_dir_all(dir.join("3")).unwrap();
         assert_eq!(select(), dir.join("oi-home"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn external_file_without_proc_needs_a_unique_window() {
+        let dir = env::temp_dir().join(nonce().unwrap());
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("oi-bad.root"), [255]).unwrap();
+        fs::write(dir.join("oi-one.root"), "/work/app").unwrap();
+        let file = Path::new("/tmp/file.py");
+        assert_eq!(mailbox(&dir, None, file).unwrap(), dir.join("oi-one"));
+        assert!(mailbox(&dir, Some(Path::new("/other")), file).is_err());
+        fs::write(dir.join("oi-two.root"), "/work/service").unwrap();
+        assert!(mailbox(&dir, None, file).is_err());
+        assert_eq!(
+            mailbox(&dir, Some(Path::new("/work/service")), file).unwrap(),
+            dir.join("oi-two")
+        );
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

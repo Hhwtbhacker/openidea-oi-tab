@@ -10,7 +10,7 @@ oi 'public/my page.html'
 
 ## External files (development build)
 
-This build requires the matching OpenIDEA patch on the desktop and WSL server. Stock OpenIDEA 0.1.62 cannot load the new capability. Enable the optional high-risk `editor.open-external` grant for OI Tab in Settings → Plugins to open existing regular files outside the project. Saving edits changes the original. A symlink opens its canonical target. Other programs running as your user can also submit paths through the mailbox.
+This build requires the matching OpenIDEA patch on the desktop and WSL server. Stock OpenIDEA 0.1.62 and 0.1.63 cannot load the new capability. Enable the optional high-risk `editor.open-external` grant for OI Tab in Settings → Plugins to open existing regular files outside the project. Saving edits changes the original. A symlink opens its canonical target. Other programs running as your user can also submit paths through the mailbox.
 
 此开发版需要配套的 OpenIDEA 桌面端和 WSL 服务端。在插件设置中允许 `editor.open-external` 后，`oi /tmp/test.py` 可打开原文件，保存直接写回原路径。文件权限和编辑器支持的格式仍然有效。多窗口时可使用 `oi --project "$HOME" /tmp/test.py` 明确指定窗口。
 
@@ -35,7 +35,7 @@ This build requires the matching OpenIDEA patch on the desktop and WSL server. S
 - **events** binds a 350 ms timer to a window when a file opens, editor focus changes or the project tree expands. The timer checks for a request even while the window is idle. Closing the window stops it.
 - **project.read** obtains the project root and authorizes OpenIDEA's editor.open call. No project files are modified.
 - The Rust client uses the default WSL server data directory under `~/.openidea/data/remote-plugins/.data/hhwtbhacker.oi-tab/files`. Project markers and lock files remain there. Requests with absolute paths and matching replies are temporary. Other programs running as the same user can also send requests.
-- An explicit project takes priority, followed by an attached ancestor. For shells started by the WSL daemon, the client checks OpenIDEA server attachments in /proc and prioritizes the deepest root containing the working directory, then the file, then the only active window. A single matching marker still works when no attachment is visible. Reconnect after a timeout. Custom data directories and multiple windows for exactly the same root are unsupported. A successful reply means the IDE accepted the request.
+- An explicit project takes priority, followed by an attached ancestor. For shells started by the WSL daemon, the client checks OpenIDEA server attachments in /proc and prioritizes the deepest root containing the working directory, then the file, then the only active window. When no attachment is visible, a single project marker also accepts external files. With multiple markers, specify the target using `--project ROOT` if ambiguous. Reconnect after a timeout. Custom data directories and multiple windows for exactly the same root are unsupported. A successful reply means the IDE accepted the request.
 - Uninstall OI Tab in Settings. The IDE does not remove external commands. In WSL, remove only the link owned by OI Tab and its binary:
   ```bash
   if [ "$(readlink "$HOME/.local/bin/oi")" = ".hhwtbhacker.oi-tab/oi" ]; then
